@@ -31,9 +31,9 @@
               {% if row.phase == 1 %}
                 <span class="badge bg-secondary">Standard</span>
               {% elif row.phase == 2 %}
-                <span class="badge" style="background:#f0ad4e;">40% Risk</span>
+                <span class="badge" style="background:#f0ad4e;">{{ row.risk_pct }}% Risk</span>
               {% else %}
-                <span class="badge bg-danger">90% Risk</span>
+                <span class="badge bg-danger">{{ row.risk_pct }}% Risk</span>
               {% endif %}
             </td>
             <td>{{ row.red_kept }}</td>

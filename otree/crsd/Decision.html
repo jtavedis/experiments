@@ -67,11 +67,9 @@
 <!-- Phase indicator -->
 <div class="text-center mb-2">
   {% if phase == 1 %}
-    <span class="phase-pill phase-standard">Phase 1 — Standard (Rounds 1–4)</span>
-  {% elif phase == 2 %}
-    <span class="phase-pill phase-risk">Phase 2 — {{ risk_pct }}% Risk (Rounds 5–8)</span>
+    <span class="phase-pill phase-standard">Phase 1 — Standard (Rounds {{ phase_first }}–{{ phase_last }})</span>
   {% else %}
-    <span class="phase-pill phase-risk">Phase 3 — {{ risk_pct }}% Risk (Rounds 9–12)</span>
+    <span class="phase-pill phase-risk">Phase {{ phase }} — {{ risk_pct }}% Risk (Rounds {{ phase_first }}–{{ phase_last }})</span>
   {% endif %}
 </div>
 

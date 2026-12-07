@@ -4,35 +4,6 @@ from os import environ
 
 SESSION_CONFIGS = [
     dict(
-        name='guess_two_thirds',
-        app_sequence=['guess_two_thirds'],
-        num_demo_participants=3,
-        rounds=3,
-    ),
-    #dict(
-    #    name='wtp_survey', app_sequence=['wtp_survey'], num_demo_participants=2
-    #),
-    #dict(
-    #    name='pgg',        # must match app folder
-    #    display_name="pgg",
-    #    num_demo_participants=4,
-    #    app_sequence=['pgg'],
-    #),
-    dict(
-        name='double_auction',
-        display_name='Pit Market',
-        app_sequence=['double_auction'],
-        num_demo_participants=4,
-        # ── Customize supply / demand here ──────────────────────────────────
-        # Half the players become buyers, the rest become sellers.
-        # The lists below are shuffled and re-assigned each round.
-        # Make both lists the same length as your intended buyer/seller count.
-        buyer_values=[10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
-        seller_costs=[1,  2, 3, 4, 5, 6, 7, 8, 9, 10],
-        #num_bots=18,
-        # ────────────────────────────────────────────────────────────────────
-    ),
-    dict(
         name='pit_market',
         display_name='Experiment 6 — Pit Market (decentralized, chat + offers)',
         app_sequence=['pit_market'],
@@ -45,44 +16,12 @@ SESSION_CONFIGS = [
         ceiling_round=8, ceiling_price=6,  # $6 price ceiling in period 8
     ),
     dict(
-        name='prisoners_dilemma',
-        display_name='Prisoner\'s Dilemma (Fixed Partner)',
-        app_sequence=['prisoners_dilemma'],
-        num_demo_participants=4,
-        # Payoffs are defined directly in prisoners_dilemma/__init__.py.
-        # Edit PAYOFF_LOW and PAYOFF_HIGH there to change the stakes.
-    ),
-    dict(
-        name='prisoners_dilemma_random',
-        display_name='Prisoner\'s Dilemma (Random Matching)',
-        app_sequence=['prisoners_dilemma'],
-        num_demo_participants=4,
-        # To activate random matching, open prisoners_dilemma/__init__.py,
-        # comment out the fixed-matching block in creating_session(), and
-        # uncomment the subsession.group_randomly() line below it.
-    ),
-    dict(
-        name='ultimatum_fixed',
-        display_name='Experiment 4 — Ultimatum Game, Fixed Partner',
-        app_sequence=['ultimatum'],
-        num_demo_participants=4,
-        # Matching: FIXED — see creating_session() in ultimatum/__init__.py
-    ),
-    dict(
-        name='ultimatum_random',
-        display_name='Experiment 4 — Ultimatum Game, Random Matching',
-        app_sequence=['ultimatum'],
-        num_demo_participants=4,
-        # To activate random matching, open ultimatum/__init__.py,
-        # comment out the fixed-matching block and uncomment group_randomly().
-    ),
-    dict(
         name='crsd',
-        display_name='Collective-Risk Social Dilemma',
+        display_name='Experiment 7 — Collective-Risk Social Dilemma (card game)',
         app_sequence=['crsd'],
-        num_demo_participants=4,
-        # To activate random matching, open ultimatum/__init__.py,
-        # comment out the fixed-matching block and uncomment group_randomly().
+        num_demo_participants=6,
+        # Whole class in one group. Threshold = number of students. Rounds 1-4 no risk,
+        # 5-8 20% risk, 9-12 80% risk. Instructor pauses: see the notes in crsd/__init__.py.
     ),
 ]
 

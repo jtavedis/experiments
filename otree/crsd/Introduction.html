@@ -1,6 +1,10 @@
 {{ block title }}Welcome — Card Game Instructions{{ endblock }}
 
 {{ block content }}
+<div class="alert alert-primary text-center fs-5">
+  <strong>Please wait.</strong> The instructor will go over this page with the class
+  and then start round {{ player.round_number }}. There is no button to press.
+</div>
 
 <div class="card mb-4">
   <div class="card-header fw-bold">How the game works</div>
@@ -13,8 +17,9 @@
     </p>
     <p>
       Each round you play <strong>two</strong> of your four cards onto a common
-      stack and <strong>keep</strong> the other two. All choices are
-      <strong>anonymous</strong> — no one learns who played which cards.
+      stack and <strong>keep</strong> the other two. Your earnings depend on what
+      you do with your <strong>red</strong> cards. All choices are
+      <strong>anonymous</strong>: the instructor will not reveal who made which decisions.
     </p>
   </div>
 </div>
@@ -42,19 +47,17 @@
   <div class="card-header fw-bold">Structure</div>
   <div class="card-body">
     <ul class="mb-0">
-      <li><strong>Rounds 1–4</strong> — Standard game, as described above.</li>
-      <li><strong>Rounds 5–8</strong> — The structure changes: a risk of losing
-        the round's earnings is introduced.</li>
-      <li><strong>Rounds 9–12</strong> — The structure changes again, with a
-        higher risk.</li>
+      <li><strong>Rounds 1–{{ standard_rounds }}</strong>: the game as described above.</li>
+      <li>After round {{ standard_rounds }}, the game's structure will change, and after round
+        {{ second_change }}, it will change again.</li>
     </ul>
     <p class="text-muted small mt-2 mb-0">
-      You will see a full explanation of each new structure before it begins.
+      The instructor will announce each change before we continue.
     </p>
   </div>
 </div>
 
-<p class="text-muted small">All earnings are hypothetical.</p>
+<p class="text-muted small">All earnings are hypothetical. At the end of the experiment, the person
+with the highest card-game earnings will receive one extra credit point.</p>
 
-{{ next_button }}
 {{ endblock }}

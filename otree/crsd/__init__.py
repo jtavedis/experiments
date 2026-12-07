@@ -2,33 +2,36 @@ import random
 from otree.api import *
 
 doc = """
-Experiment 7 — Threshold Public Goods card game (whole-class, anonymous).
+Experiment 7 — Collective-risk social dilemma (Holt card game), whole class, anonymous.
+
+Part 1: two hypothetical lotteries. Part 2: the card game.
 
 Each player holds 4 cards: 2 red, 2 black. Each round they play EXACTLY 2
-cards onto a common stack and keep the other 2. The choice is the COMPOSITION
-of the two played cards (0, 1, or 2 of them red). Earnings depend on red cards:
+cards onto a common stack and keep the other 2:
 
-  earnings = $6 * (red cards you KEPT)
-           + $1 * (total red cards in the stack, across everyone)
+  earnings = $6 * (red cards you KEPT) + $1 * (total red cards in the stack)
 
-red_contributed = number of red cards played (0, 1, or 2).
-red kept = 2 - red_contributed.
+Phases (the instructor stops the class before each one):
+  Rounds 1-4   standard public good, no risk.
+  Rounds 5-8   20% risk. If the class puts at least N red cards on the stack
+               (N = number of students) the round is safe; otherwise one
+               class-wide number 1-10 is drawn and 1-2 wipes everyone to $0.
+  Rounds 9-12  same, 80% risk (1-8 wipes out).
 
-Phases:
-  Rounds 1-4   : Standard public good, no risk.
-  Rounds 5-8   : 40% wipeout risk. If total red contributed >= THRESHOLD_N the
-                 round is SAFE; otherwise one class-wide RNG (1-10) is drawn and
-                 a value of 1-4 wipes everyone's earnings to $0 for the round.
-  Rounds 9-12  : Same mechanic, 90% risk (RNG 1-9 wipes out).
+The threshold always equals the number of students in the session, so the app
+works for any class size (18, 19, 20, ...).
 
-Group: the WHOLE class is one group. Players are anonymous; no one learns who
-made which decision. Only aggregate counts are shown.
+Instructor pauses: the instructions page (before round 1) and the two
+"structure has changed" pages (before rounds 5 and 9) have no Next button.
+Students wait there while you explain. When every student is on that page
+(Monitor tab), click "Advance slowest participants" to start the round.
+It moves at most 20 students per click, so click twice for 21-40 students.
 """
 
 # ── Phase / payoff parameters ─────────────────────────────────────────────────
-STANDARD_ROUNDS = 2   # rounds 1-4
-RISK40_ROUNDS   = 2   # rounds 5-8
-RISK90_ROUNDS   = 2   # rounds 9-12
+STANDARD_ROUNDS = 4   # rounds 1-4
+RISK1_ROUNDS    = 4   # rounds 5-8
+RISK2_ROUNDS    = 4   # rounds 9-12
 
 DOLLARS_PER_RED_KEPT = 6    # $6 per red card you keep
 DOLLARS_PER_RED_IN_STACK = 1  # $1 per red card collected in the stack
@@ -36,28 +39,41 @@ DOLLARS_PER_RED_IN_STACK = 1  # $1 per red card collected in the stack
 CARDS_PLAYED = 2   # each player plays exactly 2 of their 4 cards
 RED_CARDS_HELD = 2  # each player starts with 2 red, 2 black
 
-# Threshold: minimum total RED cards in the stack to make a risky round safe.
-# Set this to whatever fits your class size / design.
-THRESHOLD_N = 4
+# Threshold: the class must put at least this many RED cards on the stack to make a
+# risky round safe. It equals the number of students (one red card each on average),
+# so it adapts to the class size: 18 students -> 18, 20 students -> 20.
 
-# Risk roll: RNG draws 1..10. A draw <= WIPEOUT_MAX wipes out the round.
-RISK40_WIPEOUT_MAX = 8   # rounds 5-8:  draws 1,2,3,4  -> wipeout (40%)
-RISK90_WIPEOUT_MAX = 9   # rounds 9-12: draws 1..9     -> wipeout (90%)
+# Risk roll: one number 1..10 for the whole class. A draw <= WIPEOUT_MAX wipes out the round.
+RISK1_WIPEOUT_MAX = 2   # rounds 5-8:  draws 1-2 -> wipeout (20%)
+RISK2_WIPEOUT_MAX = 8   # rounds 9-12: draws 1-8 -> wipeout (80%)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 class C(BaseConstants):
     NAME_IN_URL = 'public_goods'
     PLAYERS_PER_GROUP = None   # whole class in a single group
-    NUM_ROUNDS = STANDARD_ROUNDS + RISK40_ROUNDS + RISK90_ROUNDS   # 12
+    NUM_ROUNDS = STANDARD_ROUNDS + RISK1_ROUNDS + RISK2_ROUNDS   # 12
 
 
 # ── Models ────────────────────────────────────────────────────────────────────
+LIKERT = [[1, '1 strongly disagree'], [2, '2 disagree'], [3, '3 agree'], [4, '4 strongly agree']]
+
+
 class Subsession(BaseSubsession):
     pass
 
 
+def creating_session(subsession: Subsession):
+    for g in subsession.get_groups():
+        g.num_students = len(g.get_players())
+        g.threshold = g.num_students
+        g.risk_pct = wipeout_threshold(subsession.round_number) * 10
+
+
 class Group(BaseGroup):
+    num_students = models.IntegerField(initial=0)
+    threshold = models.IntegerField(initial=0, doc='red cards needed to make a risky round safe (= num_students)')
+    risk_pct = models.IntegerField(initial=0, doc='chance of a wipeout if the threshold is missed (0 in rounds 1-4)')
     total_red_in_stack = models.IntegerField(initial=0)
     threshold_met = models.BooleanField(initial=False)
     risk_roll = models.IntegerField(initial=0)        # 0 = no roll happened
@@ -91,14 +107,20 @@ class Player(BasePlayer):
                  [2, 'Play 2 red (keep no red)']],
     )
     period_earnings = models.IntegerField(initial=0)
+    # ── Feedback (end of experiment) ──────────────────────────────────────
+    survey_a = models.IntegerField(label='a. I enjoyed this activity.', choices=LIKERT, widget=widgets.RadioSelectHorizontal)
+    survey_b = models.IntegerField(label='b. This experiment contributed to my learning of the subject matter.', choices=LIKERT, widget=widgets.RadioSelectHorizontal)
+    survey_c = models.IntegerField(label='c. I interacted with other students during this activity.', choices=LIKERT, widget=widgets.RadioSelectHorizontal)
+    survey_d = models.IntegerField(label='d. I stayed focused on the activity for most of the class.', choices=LIKERT, widget=widgets.RadioSelectHorizontal)
+    survey_comment = models.LongStringField(label='Optional: one thing you liked or disliked about this activity.', blank=True)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def phase_of(round_number: int) -> int:
-    """1 = standard, 2 = 40% risk, 3 = 90% risk."""
+    """1 = standard, 2 = 20% risk, 3 = 80% risk."""
     if round_number <= STANDARD_ROUNDS:
         return 1
-    if round_number <= STANDARD_ROUNDS + RISK40_ROUNDS:
+    if round_number <= STANDARD_ROUNDS + RISK1_ROUNDS:
         return 2
     return 3
 
@@ -110,9 +132,9 @@ def is_risky(round_number: int) -> bool:
 def wipeout_threshold(round_number: int) -> int:
     """The max RNG value (out of 10) that triggers a wipeout this round."""
     if phase_of(round_number) == 2:
-        return RISK40_WIPEOUT_MAX
+        return RISK1_WIPEOUT_MAX
     if phase_of(round_number) == 3:
-        return RISK90_WIPEOUT_MAX
+        return RISK2_WIPEOUT_MAX
     return 0
 
 
@@ -124,6 +146,8 @@ def set_payoffs(group: Group):
     # Each player contributes p.red_contributed red cards to the stack.
     total_red = sum(p.red_contributed for p in players)
     group.total_red_in_stack = total_red
+    group.num_students = len(players)
+    group.threshold = len(players)
 
     # Provisional earnings (before any wipeout):
     #   $6 per red KEPT + $1 per red in the whole stack.
@@ -136,7 +160,7 @@ def set_payoffs(group: Group):
 
     # Risk resolution for rounds 5-12.
     if is_risky(rn):
-        group.threshold_met = (total_red >= THRESHOLD_N)
+        group.threshold_met = (total_red >= group.threshold)
         if group.threshold_met:
             # Threshold reached -> the round is completely safe.
             group.wiped_out = False
@@ -209,8 +233,10 @@ class Introduction(Page):
     @staticmethod
     def vars_for_template(player: Player):
         return dict(
-            threshold_n=THRESHOLD_N,
+            threshold_n=player.group.threshold,
             dollars_per_red_kept=DOLLARS_PER_RED_KEPT,
+            standard_rounds=STANDARD_ROUNDS,
+            second_change=STANDARD_ROUNDS + RISK1_ROUNDS,
         )
 
 
@@ -220,21 +246,20 @@ class PhaseChange(Page):
     @staticmethod
     def is_displayed(player: Player):
         rn = player.round_number
-        return rn == STANDARD_ROUNDS + 1 or rn == STANDARD_ROUNDS + RISK40_ROUNDS + 1
+        return rn == STANDARD_ROUNDS + 1 or rn == STANDARD_ROUNDS + RISK1_ROUNDS + 1
 
     @staticmethod
     def vars_for_template(player: Player):
         rn = player.round_number
         ph = phase_of(rn)
-        if ph == 2:
-            risk_pct = RISK40_WIPEOUT_MAX * 10
-        else:
-            risk_pct = RISK90_WIPEOUT_MAX * 10
         return dict(
             phase=ph,
-            risk_pct=risk_pct,
-            threshold_n=THRESHOLD_N,
+            risk_pct=wipeout_threshold(rn) * 10,
+            wipeout_max=wipeout_threshold(rn),
+            threshold_n=player.group.threshold,
             start_round=rn,
+            end_round=rn + (RISK1_ROUNDS if ph == 2 else RISK2_ROUNDS) - 1,
+            prev_risk_pct=RISK1_WIPEOUT_MAX * 10,
         )
 
 
@@ -252,8 +277,10 @@ class Decision(Page):
             phase=ph,
             risky=risky,
             risk_pct=risk_pct,
-            threshold_n=THRESHOLD_N,
+            threshold_n=player.group.threshold,
             dollars_per_red_kept=DOLLARS_PER_RED_KEPT,
+            phase_first=1 if ph == 1 else (STANDARD_ROUNDS + 1 if ph == 2 else STANDARD_ROUNDS + RISK1_ROUNDS + 1),
+            phase_last=STANDARD_ROUNDS if ph == 1 else (STANDARD_ROUNDS + RISK1_ROUNDS if ph == 2 else C.NUM_ROUNDS),
         )
 
     @staticmethod
@@ -282,7 +309,7 @@ class RiskReveal(Page):
         rn = player.round_number
         return dict(
             total_red_in_stack=g.total_red_in_stack,
-            threshold_n=THRESHOLD_N,
+            threshold_n=player.group.threshold,
             risk_pct=wipeout_threshold(rn) * 10,
             wipeout_max=wipeout_threshold(rn),   # roll <= this = wipeout
             risk_roll=g.risk_roll,  # the already-decided result
@@ -304,7 +331,7 @@ class Results(Page):
             red_kept=RED_CARDS_HELD - player.red_contributed,
             red_contributed=player.red_contributed,
             total_red_in_stack=group.total_red_in_stack,
-            threshold_n=THRESHOLD_N,
+            threshold_n=player.group.threshold,
             threshold_met=group.threshold_met,
             risk_roll=group.risk_roll,
             wiped_out=group.wiped_out,
@@ -313,6 +340,15 @@ class Results(Page):
             cumulative_earnings=cum,
             is_last=(rn == C.NUM_ROUNDS),
         )
+
+
+class Survey(Page):
+    form_model = 'player'
+    form_fields = ['survey_a', 'survey_b', 'survey_c', 'survey_d', 'survey_comment']
+
+    @staticmethod
+    def is_displayed(player: Player):
+        return player.round_number == C.NUM_ROUNDS
 
 
 class FinalResults(Page):
@@ -334,6 +370,7 @@ class FinalResults(Page):
                 threshold_met=g.threshold_met,
                 wiped_out=g.wiped_out,
                 risk_roll=g.risk_roll,
+                risk_pct=g.risk_pct,
                 earnings=p.period_earnings,
             ))
         r1 = player.in_round(1)
@@ -356,5 +393,6 @@ page_sequence = [
     ResultsWaitPage,
     RiskReveal,
     Results,
+    Survey,
     FinalResults,
 ]

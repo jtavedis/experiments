@@ -1,10 +1,15 @@
 {{ block title }}Round {{ player.round_number }} — The Structure Has Changed{{ endblock }}
 
 {{ block content }}
+<div class="alert alert-primary text-center fs-5">
+  <strong>Please wait.</strong> The instructor will go over this page with the class
+  and then start round {{ start_round }}. There is no button to press.
+</div>
 
 <div class="alert alert-warning mb-4">
-  <h5 class="mb-1">⚡ New Phase: Rounds {{ start_round }}{% if phase == 2 %}–8{% else %}–12{% endif %}</h5>
-  A <strong>risk</strong> is now part of the game.
+  <h5 class="mb-1">⚡ New Phase: Rounds {{ start_round }}–{{ end_round }}</h5>
+  {% if phase == 2 %}A <strong>risk</strong> is now part of the game.{% else %}The risk rises from
+  {{ prev_risk_pct }}% to <strong>{{ risk_pct }}%</strong>. Everything else stays the same.{% endif %}
 </div>
 
 <div class="card mb-4">
@@ -23,22 +28,16 @@
         <strong>completely safe</strong> — no risk applies.</li>
       <li>If the stack falls <strong>short</strong> of {{ threshold_n }} red
         cards, a single random number from 1 to 10 is drawn for the whole class.
-        {% if phase == 2 %}
-          If it is <strong>1, 2, 3, or 4</strong> ({{ risk_pct }}% chance),
-          everyone earns <strong>$0</strong> this round.
-        {% else %}
-          If it is <strong>1 through 9</strong> ({{ risk_pct }}% chance),
-          everyone earns <strong>$0</strong> this round.
-        {% endif %}
+        If it is <strong>1{% if wipeout_max > 1 %} through {{ wipeout_max }}{% endif %}</strong>
+        ({{ risk_pct }}% chance), everyone earns <strong>$0</strong> this round.
       </li>
     </ul>
   </div>
 </div>
 
 <p class="text-muted">
-  Reaching the threshold protects everyone — but each red card you contribute is
-  one you don't keep for yourself. Click <strong>Next</strong> when ready.
+  Reaching the threshold ({{ threshold_n }} red cards, one for each student in the room) protects
+  everyone, but each red card you contribute is one you don't keep for yourself.
 </p>
 
-{{ next_button }}
 {{ endblock }}
