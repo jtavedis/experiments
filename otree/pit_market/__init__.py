@@ -12,22 +12,26 @@ Mirrors the classroom pit market: each student is a buyer or a seller and gets
 one private card per period. Students appear as dots in a shared "room".
 Nobody's price is shown on the floor: as in the room, a student has to go and
 ask. Clicking a dot opens a private one-to-one chat (cards are never shown).
-Buyers and sellers ask each other for prices and send each other price offers; the receiver of an offer can accept or decline it, so a seller
-holding several offers can pick the one they like. An accepted offer goes to
+Buyers and sellers ask each other for prices and send each other price offers;
+the receiver of an offer can accept or decline it. As in the room, a student
+negotiates with one trader at a time: the first chat or offer between two free
+traders starts a conversation, both are "busy" until one of them ends it, they
+trade, or the period ends. An accepted offer goes to
 the "front desk": if the price is below the seller's cost, above the buyer's
 value, or above a price ceiling, the trade is invalidated and both keep
 negotiating, as in the paper version. Valid trades are written on a public
 whiteboard and both traders leave the market for the rest of the period.
 
-Every chat message, offer, decline, withdrawal, invalidation and trade is
-stored with a timestamp (download it from the Data tab: "pit_market" custom
+Cards come from a fixed set for the class size (see cards.py). Every chat
+message, offer, decline, withdrawal, invalidation, trade, and the start and end
+of every conversation is stored with a timestamp (download it from the Data tab: "pit_market" custom
 export).
 """
 
-# ── The deck used in the Fall 2026 analog session ─────────────────────────────
-# Sellers hold black cards (costs), buyers hold red cards (values).
-DEFAULT_BUYER_VALUES = [10, 9, 9, 8, 8, 7, 7, 6, 6]
-DEFAULT_SELLER_COSTS = [2, 3, 3, 4, 5, 5, 6, 6, 7]
+# ── Cards ────────────────────────────────────────────────────────────────────
+# Sellers hold black cards (costs), buyers hold red cards (values). The card set
+# depends on the class size; the rule and a printable table are in cards.py.
+from .cards import cards_for_class_size, equilibrium, max_surplus
 
 # Policy rounds (same as the analog session). Override in the session config.
 DEFAULT_TAX_ROUND = 7       # round with a per-unit tax paid by sellers
@@ -67,6 +71,14 @@ class Group(BaseGroup):
     num_chats = models.IntegerField(initial=0)
     num_offers = models.IntegerField(initial=0)
     num_invalid = models.IntegerField(initial=0)
+    num_conversations = models.IntegerField(initial=0)
+    # The session's card set (the same every period) and its competitive equilibrium
+    deck_buyer_values = models.StringField(doc='all buyer values in play, as a list')
+    deck_seller_costs = models.StringField(doc='all seller costs in play, as a list')
+    eq_price_low = models.FloatField()
+    eq_price_high = models.FloatField()
+    eq_quantity_low = models.IntegerField()
+    eq_quantity_high = models.IntegerField()
 
 
 def likert(label):
@@ -91,6 +103,7 @@ class Player(BasePlayer):
     partner_id = models.IntegerField(blank=True)
     tax_paid = models.FloatField(initial=0)
     period_earnings = models.FloatField(initial=0)
+    busy_with = models.IntegerField(initial=0, doc='id_in_group of the current conversation partner (0 = free)')
 
     # Bargaining measures for the period (one value per student per period)
     trade_time = models.FloatField(doc='seconds into the period when the trade was verified')
@@ -122,6 +135,10 @@ class Player(BasePlayer):
     first_offer_price = models.FloatField()
     first_offer_time = models.FloatField()
     first_offer_margin = models.FloatField(doc='surplus the opening offer claimed: price - cost (seller) or value - price (buyer)')
+    conversations_started = models.IntegerField(initial=0, doc='conversations this student started (sent the first chat or offer)')
+    conversations_had = models.IntegerField(initial=0, doc='conversations this student was in, started by either side')
+    conversations_ended_by_me = models.IntegerField(initial=0, doc='conversations this student left with End conversation')
+    mean_conversation_seconds = models.FloatField(doc='mean length of this student\'s finished conversations')
 
     survey_a = likert('a. I enjoyed this activity.')
     survey_b = likert('b. This experiment contributed to my learning of the subject matter.')
@@ -137,6 +154,12 @@ class Msg(ExtraModel):
             'system' front-desk notices, trade confirmations, etc.
             'open'   the sender opened a conversation with the receiver (not shown to
                      anyone); text says where they clicked: floor, inbox or offers
+            'start'  a conversation began; sender sent the first chat or offer,
+                     text says which ('chat' or 'offer')
+            'end'    a conversation ended; text is the reason:
+                     'left'       sender pressed End conversation
+                     'traded'     sender accepted an offer and the trade went through
+                     'period_end' time ran out (sender/receiver are just the two traders)
     status (offers only): open, accepted, declined, withdrawn, replaced,
             expired (someone traded elsewhere / period ended), invalid
     """
@@ -190,30 +213,36 @@ def creating_session(subsession: Subsession):
     session = subsession.session
     players = subsession.get_players()
     n = len(players)
-    buyer_values = list(cfg(session, 'buyer_values', DEFAULT_BUYER_VALUES))
-    seller_costs = list(cfg(session, 'seller_costs', DEFAULT_SELLER_COSTS))
 
     if subsession.round_number == 1:
-        # Roles are fixed for the whole session. If the class size matches the
-        # deck, use the deck's split; otherwise split the class in half.
-        if n == len(buyer_values) + len(seller_costs):
-            n_buyers = len(buyer_values)
-        else:
-            n_buyers = (n + 1) // 2
-        roles = ['buyer'] * n_buyers + ['seller'] * (n - n_buyers)
+        buyer_values, seller_costs = session_cards(session, n)
+        session.vars['buyer_values'] = buyer_values
+        session.vars['seller_costs'] = seller_costs
+        # Roles are fixed for the whole session: one buyer per buyer card, one seller per seller card.
+        roles = ['buyer'] * len(buyer_values) + ['seller'] * len(seller_costs)
         random.shuffle(roles)
         for p, r in zip(players, roles):
             p.participant.vars['market_role'] = r
 
+    buyer_values = session.vars['buyer_values']
+    seller_costs = session.vars['seller_costs']
     for p in players:
         p.market_role = p.participant.vars['market_role']
 
-    # Collect and reshuffle the cards every period.
+    # Collect the cards and reshuffle them among buyers and among sellers every period.
     for role, deck in (('buyer', buyer_values), ('seller', seller_costs)):
         group_players = [p for p in players if p.market_role == role]
-        cards = deck_for(deck, len(group_players))
+        cards = list(deck)
+        random.shuffle(cards)
         for p, card in zip(group_players, cards):
             p.card = card
+
+    eq = equilibrium(buyer_values, seller_costs)
+    for g in subsession.get_groups():
+        g.deck_buyer_values = str(buyer_values)
+        g.deck_seller_costs = str(seller_costs)
+        if eq:
+            g.eq_price_low, g.eq_price_high, g.eq_quantity_low, g.eq_quantity_high = eq
 
     # Each student gets a random "seat" on the trading floor in period 1 and keeps it
     # for the whole session, as students return to their own seats in the classroom.
@@ -253,14 +282,21 @@ def closeness_rank(p, other, players):
     return 1 + len([q for q in players if q.market_role != p.market_role and distance(p, q) < d])
 
 
-def deck_for(deck, k):
-    """k cards from the deck. If there are more traders than cards, extra
-    cards are drawn at random from the same deck."""
-    cards = random.sample(deck, min(k, len(deck)))
-    while len(cards) < k:
-        cards.append(random.choice(deck))
-    random.shuffle(cards)
-    return cards
+def session_cards(session, n):
+    """The session's card set: the class-size rule in cards.py, or exactly the
+    buyer_values / seller_costs given in the session config (both must be given,
+    with one card per student)."""
+    given_b, given_s = session.config.get('buyer_values'), session.config.get('seller_costs')
+    if given_b is None and given_s is None:
+        return cards_for_class_size(n, session.config.get('odd_extra_role', 'buyer'))
+    if given_b is None or given_s is None:
+        raise ValueError('pit_market: give both buyer_values and seller_costs in the session config, or neither.')
+    if len(given_b) + len(given_s) != n:
+        raise ValueError(
+            f'pit_market: the session config gives {len(given_b)} buyer values and {len(given_s)} seller costs '
+            f'({len(given_b) + len(given_s)} cards) but the session has {n} participants. Give one card per '
+            f'participant, or remove buyer_values and seller_costs to use the class-size rule in cards.py.')
+    return sorted(given_b, reverse=True), sorted(given_s)
 
 
 # ── Live market ───────────────────────────────────────────────────────────────
@@ -305,6 +341,7 @@ def public_state(group: Group):
                 'name': names[p.id_in_group],
                 'role': p.market_role,
                 'traded': p.traded,
+                'busy': bool(p.busy_with),
                 'x': p.pos_x,
                 'y': p.pos_y,
             }
@@ -331,6 +368,7 @@ def personal_state(player: Player, public, msgs):
             'traded': player.traded,
             'trade_price': player.field_maybe_none('trade_price'),
             'earnings': player.period_earnings,
+            'busy_with': player.busy_with,
         },
         'msgs': mine,
     }
@@ -386,6 +424,39 @@ def counterpart(player: Player, other_id):
     return other
 
 
+def start_conversation(group, starter: Player, other: Player, how):
+    starter.busy_with = other.id_in_group
+    other.busy_with = starter.id_in_group
+    new_msg(group, starter.id_in_group, other.id_in_group, 'start', text=how)
+
+
+def end_conversation(group, ender: Player, reason):
+    """End ender's current conversation: expire open offers between the two, log
+    an 'end' event, and make both traders free again."""
+    if not ender.busy_with:
+        return None
+    other = group.get_player_by_id(ender.busy_with)
+    pair = {ender.id_in_group, other.id_in_group}
+    for m in Msg.filter(group=group):
+        if m.kind == 'offer' and m.status == 'open' and {m.sender, m.receiver} == pair:
+            set_status(group, m, 'expired')
+    new_msg(group, ender.id_in_group, other.id_in_group, 'end', text=reason)
+    ender.busy_with = 0
+    other.busy_with = 0
+    return other
+
+
+def busy_error(player: Player, other: Player):
+    """Why player cannot send to other right now, or None. One conversation at a time."""
+    names = display_names(player.group)
+    if player.busy_with and player.busy_with != other.id_in_group:
+        return (f'You are talking with {names[player.busy_with]}. End that conversation first '
+                f'to talk with {names[other.id_in_group]}.')
+    if other.busy_with and other.busy_with != player.id_in_group:
+        return f'{names[other.id_in_group]} is talking with someone else right now.'
+    return None
+
+
 def live_trading(player: Player, data):
     result = _live_trading(player, data)
     if data.get('type') != 'get_state' and result:
@@ -432,8 +503,16 @@ def _live_trading(player: Player, data):
         text = str(data.get('text') or '').strip()[:MAX_CHAT_LENGTH]
         if not text:
             return None
+        problem = busy_error(player, other)
+        if problem:
+            return error(player, problem)
+        everyone = [p.id_in_group for p in group.get_players()]
+        notify = [me, other.id_in_group]
+        if not player.busy_with:
+            start_conversation(group, player, other, 'chat')
+            notify = everyone   # the floor shows both as busy
         new_msg(group, me, other.id_in_group, 'chat', text=text)
-        return states_for(group, [me, other.id_in_group])
+        return states_for(group, notify)
 
     if action == 'offer':
         other = counterpart(player, data.get('to'))
@@ -444,12 +523,25 @@ def _live_trading(player: Player, data):
         price = parse_price(data.get('price'))
         if price is None:
             return error(player, f'Please enter a price between 0 and {MAX_PRICE}.')
+        problem = busy_error(player, other)
+        if problem:
+            return error(player, problem)
+        notify = [me, other.id_in_group]
+        if not player.busy_with:
+            start_conversation(group, player, other, 'offer')
+            notify = [p.id_in_group for p in group.get_players()]
         # One open offer per person per conversation: a new one replaces the old.
         for m in Msg.filter(group=group):
             if m.sender == me and m.receiver == other.id_in_group and m.kind == 'offer' and m.status == 'open':
                 set_status(group, m, 'replaced')
         new_msg(group, me, other.id_in_group, 'offer', price=price, status='open')
-        return states_for(group, [me, other.id_in_group])
+        return states_for(group, notify)
+
+    if action == 'end':
+        if not player.busy_with:
+            return error(player, 'You are not in a conversation.')
+        end_conversation(group, player, 'left')
+        return states_for(group, [p.id_in_group for p in group.get_players()])
 
     if action in ('accept', 'decline', 'withdraw'):
         offers = [m for m in Msg.filter(group=group) if m.id == data.get('offer_id') and m.kind == 'offer']
@@ -467,6 +559,9 @@ def _live_trading(player: Player, data):
 
         if offer.receiver != me:
             return error(player, 'Only the person who received the offer can answer it.')
+        if player.busy_with != offer.sender:
+            set_status(group, offer, 'expired')
+            return error(player, 'That conversation has ended, so the offer is no longer open.')
         if action == 'decline':
             set_status(group, offer, 'declined')
             return states_for(group, [me, offer.sender])
@@ -509,6 +604,7 @@ def accept_offer(player: Player, offer: Msg):
         return states_for(group, [buyer.id_in_group, seller.id_in_group])
 
     set_status(group, offer, 'accepted')
+    end_conversation(group, player, 'traded')
     for p, partner in ((buyer, seller), (seller, buyer)):
         p.traded = True
         p.trade_price = price
@@ -542,6 +638,9 @@ def accept_offer(player: Player, offer: Msg):
 
 
 def close_period(group: Group):
+    for p in sorted(group.get_players(), key=lambda q: q.id_in_group):
+        if p.busy_with:
+            end_conversation(group, p, 'period_end')
     for m in Msg.filter(group=group):
         if m.kind == 'offer' and m.status == 'open':
             set_status(group, m, 'expired')
@@ -594,6 +693,19 @@ def update_stats(group: Group, ids):
             p.first_offer_price = first.price
             p.first_offer_time = first.t
             p.first_offer_margin = round(first.price - p.card if p.market_role == 'seller' else p.card - first.price, 2)
+        starts = [m for m in msgs if m.kind == 'start' and pid in (m.sender, m.receiver)]
+        ends = [m for m in msgs if m.kind == 'end' and pid in (m.sender, m.receiver)]
+        p.conversations_started = len([m for m in starts if m.sender == pid])
+        p.conversations_had = len(starts)
+        p.conversations_ended_by_me = len([m for m in ends if m.sender == pid and m.text == 'left'])
+        durations = []
+        for st in starts:
+            pair = {st.sender, st.receiver}
+            end = next((e for e in ends if e.id > st.id and {e.sender, e.receiver} == pair), None)
+            if end is not None:
+                durations.append(end.t - st.t)
+        if durations:
+            p.mean_conversation_seconds = round(statistics.mean(durations), 2)
         for i, m in enumerate(accepted):
             if pid in (m.sender, m.receiver):
                 p.trade_time = m.resolved_t
@@ -616,18 +728,10 @@ def update_stats(group: Group, ids):
     group.num_chats = len([m for m in msgs if m.kind == 'chat'])
     group.num_offers = len([m for m in msgs if m.kind == 'offer'])
     group.num_invalid = len([m for m in msgs if m.kind == 'offer' and m.status == 'invalid'])
+    group.num_conversations = len([m for m in msgs if m.kind == 'start'])
 
 
 # ── Benchmarks (for results and the admin report) ─────────────────────────────
-def max_surplus(values, costs, tax=0):
-    """Highest buyer matched with lowest seller, counting only pairs that gain."""
-    total = 0
-    for v, c in zip(sorted(values, reverse=True), sorted(costs)):
-        if v - c - tax >= 0 and v - c > 0:
-            total += v - c
-    return total
-
-
 def round_summary(group: Group, session):
     players = group.get_players()
     rn = group.round_number

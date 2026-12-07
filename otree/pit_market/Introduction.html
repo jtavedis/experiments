@@ -1,5 +1,9 @@
 {{ block title }}Instructions{{ endblock }}
 {{ block content }}
+<div class="alert alert-warning fs-5 fw-bold text-center">
+  Please do not talk out loud during the experiment.
+  All negotiation happens through the chat on your screen.
+</div>
 <div class="alert {% if role == 'buyer' %}alert-danger{% else %}alert-dark{% endif %}">
   You are a <strong>{% if role == 'buyer' %}Buyer{% else %}Seller{% endif %}</strong> for all
   {{ C.NUM_ROUNDS }} trading periods.
@@ -23,10 +27,15 @@ Buyers' cards are <strong style="color:#c62828">red</strong> and sellers' cards 
 <em>trading floor</em>: red dots are buyers and black dots are sellers.</p>
 <ul>
   <li><strong>Ask around.</strong> Nobody's price is shown on the floor. To find out what someone would buy or sell for,
-  click on their dot to open a private chat and ask them. You can chat with as many traders on the other side of the market as you like.</li>
+  click on their dot to open a private chat and ask them.</li>
+  <li><strong>One trader at a time.</strong> As in the room, you can talk with only one trader at a time. Your first message
+  or offer starts a conversation, and you and that trader are then <em>busy</em>. To talk with someone else, press
+  <em>End conversation</em> first. Busy traders are marked on the floor with a dashed ring, and you cannot message them
+  until they are free again. A trade or the end of the period also ends the conversation.</li>
   <li><strong>Make an offer.</strong> In a chat, type a price and press <em>Offer</em>. If the other trader
-  accepts, the trade is made. You can withdraw an offer while it is still open, and a new offer to the same person replaces your old one.</li>
-  <li><strong>Choose among offers.</strong> Offers sent to you appear at the top of your screen. You may accept one, decline any of them, or wait.</li>
+  accepts, the trade is made. You can withdraw an offer while it is still open, and a new offer replaces your old one.
+  An offer sent to you appears at the top of your screen: accept it, decline it, or keep negotiating.
+  Ending a conversation cancels any open offers in it.</li>
   <li><strong>Front desk.</strong> Every accepted trade is checked. A price below the seller's cost or above the buyer's
   value is invalidated, and both traders go back to negotiating.</li>
   <li><strong>Whiteboard.</strong> Every valid trade price is posted on the whiteboard for everyone to see.

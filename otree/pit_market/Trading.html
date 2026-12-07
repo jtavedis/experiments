@@ -20,6 +20,8 @@
   .inbox-row { cursor:pointer; padding:6px 10px; border-bottom:1px solid #eee; display:flex; justify-content:space-between; align-items:center; gap:6px; }
   .inbox-row:hover, .inbox-row.active { background:#f0f4ff; }
   .unread { background:#0d6efd; color:#fff; border-radius:999px; padding:0 7px; font-size:.75rem; }
+  .busy-note { background:#f3e5f5; border:1px solid #ce93d8; border-radius:8px; padding:6px 10px; font-size:.85rem; }
+  .busy-key { display:inline-block; width:14px; height:14px; border-radius:50%; border:2px dashed #7b1fa2; vertical-align:-2px; }
   .waiting-offer { background:#fff8e1; border:1px solid #e0c060; border-radius:8px; padding:6px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
   #board li { font-variant-numeric: tabular-nums; }
   #pm-toast { position:fixed; bottom:16px; right:16px; z-index:1000; max-width:320px; }
@@ -56,11 +58,12 @@
       <h5 class="mb-0">The trading floor</h5>
       <small class="text-muted">
         <span class="pm-chip buyer">buyers</span> <span class="pm-chip seller">sellers</span>
-        &nbsp;grey = already traded
+        &nbsp;<span class="busy-key"></span> busy &nbsp;grey = already traded
       </small>
     </div>
-    <svg id="room" viewBox="0 0 600 400" role="img" aria-label="Trading floor"></svg>
-    <small class="text-muted">Click on a trader to talk to them and ask what price they would {% if role == 'buyer' %}sell{% else %}buy{% endif %} at.</small>
+    <svg id="room" viewBox="0 -30 600 460" role="img" aria-label="Trading floor"></svg>
+    <small class="text-muted">Click on a trader to talk to them and ask what price they would {% if role == 'buyer' %}sell{% else %}buy{% endif %} at.
+      You can talk with one trader at a time; traders with a dashed ring are already busy.</small>
 
     <div class="pm-panel p-2 mt-2">
       <h6 class="mb-1">Whiteboard: prices traded this period</h6>
@@ -81,6 +84,7 @@
     <div class="pm-panel" id="convo" style="display:none">
       <div class="p-2 border-bottom" id="convo-head"></div>
       <div id="convo-msgs"></div>
+      <div class="p-2 border-top" id="convo-note" style="display:none"></div>
       <div class="p-2 border-top" id="composer">
         <div class="input-group input-group-sm mb-2">
           <input type="text" class="form-control" id="chat-input" maxlength="200" placeholder="Type a message…">
@@ -92,6 +96,8 @@
           <button type="button" class="btn btn-warning" id="offer-btn" onclick="sendOffer()"></button>
         </div>
         <div class="small text-muted mt-1">An offer is a firm proposal: if they accept it, the trade is made.</div>
+        <div class="small text-muted mt-1" id="start-hint">Sending a message or an offer starts a conversation with this trader. You can talk with one trader at a time.</div>
+        <button type="button" class="btn btn-outline-danger btn-sm mt-2" id="end-btn" onclick="endConvo()">End conversation</button>
       </div>
     </div>
   </div>
@@ -160,9 +166,15 @@ function drawRoom() {
     g.addEventListener('click', () => openConvo(p.id, 'floor'));
     g.addEventListener('keydown', e => { if (e.key === 'Enter') openConvo(p.id, 'floor'); });
     const fill = p.traded ? '#bdbdbd' : (p.role === 'buyer' ? '#c62828' : '#222');
-    if (p.id === selected) g.append(mk('circle', {cx: x, cy: y, r: 25, fill: 'none', stroke: '#e0a800', 'stroke-width': 4}));
+    if (p.id === selected) g.append(mk('circle', {cx: x, cy: y, r: 28, fill: 'none', stroke: '#e0a800', 'stroke-width': 4}));
+    if (p.busy && !p.traded) {
+      g.append(mk('circle', {cx: x, cy: y, r: 23, fill: 'none', stroke: '#7b1fa2', 'stroke-width': 2.5, 'stroke-dasharray': '4 3'}));
+      const b = mk('text', {x, y: y - 33, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#7b1fa2'});
+      b.textContent = p.id === ME ? 'busy (you)' : 'busy';
+      g.append(b);
+    }
     g.append(mk('circle', {cx: x, cy: y, r: 18, fill, stroke: p.id === ME ? '#0d6efd' : '#fff', 'stroke-width': p.id === ME ? 4 : 2}));
-    const label = mk('text', {x, y: y + 34, 'text-anchor': 'middle', 'font-size': 13, fill: p.traded ? '#999' : '#222', 'font-weight': p.id === ME ? 700 : 400});
+    const label = mk('text', {x, y: y + 40, 'text-anchor': 'middle', 'font-size': 13, fill: p.traded ? '#999' : '#222', 'font-weight': p.id === ME ? 700 : 400});
     label.textContent = p.id === ME ? p.name + ' (you)' : p.name;
     g.append(label);
     const u = p.id === ME ? 0 : unreadFrom(p.id);
@@ -187,10 +199,11 @@ function drawWaitingOffers() {
   const box = document.getElementById('waiting-offers');
   box.replaceChildren();
   if (S.me.traded) return;
-  const open = S.msgs.filter(m => m.kind === 'offer' && m.status === 'open' && m.to === ME);
+  // Only the current conversation partner can have an open offer to you.
+  const open = S.msgs.filter(m => m.kind === 'offer' && m.status === 'open' && m.to === ME && m.from === S.me.busy_with);
   if (!open.length) return;
-  box.append(el('div', {class: 'fw-bold small mb-1'}, 'Offers waiting for your answer'));
-  for (const m of open.sort((a, b) => MY_ROLE === 'seller' ? b.price - a.price : a.price - b.price)) {
+  box.append(el('div', {class: 'fw-bold small mb-1'}, 'Offer waiting for your answer'));
+  for (const m of open) {
     box.append(el('div', {class: 'waiting-offer'},
       el('span', {style: 'cursor:pointer', onclick: () => openConvo(m.from, 'offers')}, offerLabel(m)),
       el('span', {},
@@ -212,7 +225,8 @@ function drawInbox() {
     box.append(el('div', {class: 'inbox-row' + (id === selected ? ' active' : ''), onclick: () => openConvo(id, 'inbox')},
       el('span', {}, el('span', {class: 'pm-chip ' + p.role, style: p.traded ? 'background:#bdbdbd' : ''}, p.role === 'buyer' ? 'B' : 'S'), ' ', p.name,
          p.traded ? el('span', {class: 'text-muted small'}, ' (traded)') : null),
-      el('span', {}, openIn ? el('span', {class: 'badge bg-warning text-dark me-1'}, 'offer $' + fmt(openIn.price)) : null,
+      el('span', {}, id === S.me.busy_with ? el('span', {class: 'badge me-1', style: 'background:#7b1fa2'}, 'talking now') : null,
+         openIn ? el('span', {class: 'badge bg-warning text-dark me-1'}, 'offer $' + fmt(openIn.price)) : null,
          u ? el('span', {class: 'unread'}, u) : null)));
   }
 }
@@ -228,13 +242,16 @@ function drawConvo() {
     el('div', {class: 'd-flex justify-content-between align-items-center'},
       el('span', {}, el('span', {class: 'pm-chip ' + p.role}, p.role === 'buyer' ? 'Buyer' : 'Seller'), ' ', el('strong', {}, p.name)),
       el('button', {type: 'button', class: 'btn-close', 'aria-label': 'Close', onclick: () => { selected = null; render(); }})),
-    ...(p.traded ? [el('div', {class: 'small mt-1'}, 'Has already traded and left the market.')] : []));
+    ...(p.traded ? [el('div', {class: 'small mt-1'}, 'Has already traded and left the market.')]
+        : S.me.busy_with === p.id ? [el('div', {class: 'small mt-1', style: 'color:#7b1fa2'}, 'You are in a conversation with ' + p.name + '.')]
+        : p.busy ? [el('div', {class: 'small mt-1', style: 'color:#7b1fa2'}, 'Is talking with someone else right now.')] : []));
 
   const msgsBox = document.getElementById('convo-msgs');
   const composer = document.getElementById('composer');
   if (sameSide) {
     msgsBox.replaceChildren(el('div', {class: 'sys'}, 'This is another ' + MY_ROLE + '. You can only trade with ' + (MY_ROLE === 'buyer' ? 'sellers' : 'buyers') + '.'));
     composer.style.display = 'none';
+    document.getElementById('convo-note').style.display = 'none';
     return;
   }
   const atBottom = msgsBox.scrollHeight - msgsBox.scrollTop - msgsBox.clientHeight < 40;
@@ -243,6 +260,18 @@ function drawConvo() {
   if (!thread.length) msgsBox.append(el('div', {class: 'sys'}, 'Ask what price they would ' + VERB[p.role] + ' at, or make an offer.'));
   for (const m of thread) {
     if (m.kind === 'system') { msgsBox.append(el('div', {class: 'sys'}, m.text)); continue; }
+    if (m.kind === 'start') {
+      msgsBox.append(el('div', {class: 'sys'}, (m.from === ME ? 'You' : player(m.from).name) + ' started a conversation.'));
+      continue;
+    }
+    if (m.kind === 'end') {
+      const who = m.from === ME ? 'You' : player(m.from).name;
+      msgsBox.append(el('div', {class: 'sys'},
+        m.text === 'left' ? who + ' ended the conversation.'
+        : m.text === 'period_end' ? 'Conversation closed: the period ended.'
+        : 'Conversation closed: trade made.'));
+      continue;
+    }
     const mine = m.from === ME;
     if (m.kind === 'chat') { msgsBox.append(el('div', {class: 'bubble ' + (mine ? 'mine' : 'theirs')}, m.text)); continue; }
     const actions = [];
@@ -261,7 +290,18 @@ function drawConvo() {
   markRead.justOpened = false;
 
   const closed = S.me.traded || p.traded;
-  composer.style.display = closed ? 'none' : '';
+  const note = document.getElementById('convo-note');
+  let noteText = '';
+  if (!closed && S.me.busy_with && S.me.busy_with !== p.id) {
+    noteText = 'You are talking with ' + player(S.me.busy_with).name + '. End that conversation first to talk with ' + p.name + '.';
+  } else if (!closed && p.busy && S.me.busy_with !== p.id) {
+    noteText = p.name + ' is talking with someone else right now.';
+  }
+  note.style.display = noteText ? '' : 'none';
+  note.replaceChildren(noteText ? el('div', {class: 'busy-note'}, noteText) : '');
+  composer.style.display = (closed || noteText) ? 'none' : '';
+  document.getElementById('end-btn').style.display = S.me.busy_with === p.id ? '' : 'none';
+  document.getElementById('start-hint').style.display = S.me.busy_with === p.id ? 'none' : '';
   document.getElementById('offer-btn').textContent = 'Offer to ' + VERB[MY_ROLE] + ' at this price';
   markRead();
 }
@@ -301,8 +341,9 @@ function liveRecv(data) {
   const prevTraded = S && S.me.traded;
   if (!firstState) {
     for (const m of data.msgs) {
-      if (!knownMsgIds.has(m.id) && m.from !== ME && m.kind !== 'system' && m.from !== selected) {
+      if (!knownMsgIds.has(m.id) && m.from !== ME && m.kind !== 'system' && m.kind !== 'start' && m.from !== selected) {
         const p = data.players.find(q => q.id === m.from);
+        if (m.kind === 'end') { if (m.text === 'left') toast(p.name + ' ended your conversation.'); continue; }
         toast(m.kind === 'offer' ? p.name + ' sent you an offer: $' + fmt(m.price) : p.name + ': ' + m.text);
       }
     }
@@ -327,6 +368,7 @@ function sendOffer() {
   inp.value = '';
 }
 function respond(id, action) { liveSend({type: action, offer_id: id}); }
+function endConvo() { liveSend({type: 'end'}); }
 
 document.getElementById('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendChat(); } });
 document.getElementById('offer-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendOffer(); } });

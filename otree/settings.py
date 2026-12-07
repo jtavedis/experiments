@@ -37,10 +37,10 @@ SESSION_CONFIGS = [
         display_name='Experiment 6 — Pit Market (decentralized, chat + offers)',
         app_sequence=['pit_market'],
         num_demo_participants=6,
-        # Same deck as the Fall 2026 paper session. Reshuffled every period.
-        # With 18 students, 9 are buyers and 9 sellers; other class sizes are split in half.
-        buyer_values=[10, 9, 9, 8, 8, 7, 7, 6, 6],
-        seller_costs=[2, 3, 3, 4, 5, 5, 6, 6, 7],
+        # Cards come from the class-size rule in pit_market/cards.py (base deck at 18
+        # students, competitive price $6). Print the table: python pit_market/cards.py
+        # To force a deck, add buyer_values=[...] and seller_costs=[...] whose lengths
+        # match the class. Odd classes: odd_extra_role='buyer' (default) or 'seller'.
         tax_round=7, tax_amount=1,         # $1 tax on sellers in period 7
         ceiling_round=8, ceiling_price=6,  # $6 price ceiling in period 8
     ),
